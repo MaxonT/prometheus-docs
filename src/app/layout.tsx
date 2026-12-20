@@ -28,6 +28,7 @@ import {
 } from "@/components/announcement-utils";
 import { theme } from "@/theme";
 import docsConfig from "../../docs-config";
+import { getSiteRobots } from "@/site-robots";
 
 const interFont = Inter({
   variable: "--font-inter",
@@ -44,6 +45,7 @@ const latoFont = Lato({
 
 export const metadata = {
   metadataBase: new URL(docsConfig.siteUrl),
+  robots: getSiteRobots(process.env.CONTEXT),
 };
 
 const BASE_HEADER_HEIGHT_PX = 72;

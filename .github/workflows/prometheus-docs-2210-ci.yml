@@ -1,0 +1,96 @@
+name: Verify preview indexing
+on:
+  push:
+    branches: ['tmp/ci-*']
+permissions:
+  contents: read
+jobs:
+  metadata:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: node --import tsx --test src/site-robots.test.ts
+      - run: node --test scripts/static-robots.test.mjs
+      - name: Build unmodified production baseline
+        run: |
+          cp scripts/ci-original-layout.txt src/app/layout.tsx
+          npm run build-all
+          git checkout HEAD -- src/app/layout.tsx
+        env:
+          CONTEXT: production
+          GITHUB_TOKEN: ${{ github.token }}
+      - name: Save baseline robots tags
+        run: |
+          python3 - <<'PY'
+          import json
+          from html.parser import HTMLParser
+          from pathlib import Path
+          class Robots(HTMLParser):
+              def __init__(self):
+                  super().__init__(); self.values = []
+              def handle_starttag(self, tag, attrs):
+                  a = dict(attrs)
+                  if tag == 'meta' and a.get('name') == 'robots': self.values.append(a.get('content', ''))
+          paths = list(Path('out').rglob('*.html'))
+          assert paths, 'no generated HTML'
+          result = {}
+          for path in paths:
+              parser = Robots(); parser.feed(path.read_text())
+              result[str(path)] = parser.values
+          Path('/tmp/production-robots.json').write_text(json.dumps(result))
+          PY
+      - name: Build preview
+        run: npm run build-all
+        env:
+          CONTEXT: deploy-preview
+          GITHUB_TOKEN: ${{ github.token }}
+      - name: Verify preview robots tags
+        run: |
+          python3 - <<'PY'
+          from html.parser import HTMLParser
+          from pathlib import Path
+          class Robots(HTMLParser):
+              def __init__(self):
+                  super().__init__(); self.values = []
+              def handle_starttag(self, tag, attrs):
+                  a = dict(attrs)
+                  if tag == 'meta' and a.get('name') == 'robots': self.values.append(a.get('content', ''))
+          paths = list(Path('out').rglob('*.html'))
+          assert paths, 'no generated HTML'
+          for path in paths:
+              parser = Robots(); parser.feed(path.read_text())
+              assert any('noindex' in v and 'nofollow' in v for v in parser.values), str(path)
+          print(f'Checked {len(paths)} preview pages')
+          PY
+      - name: Build production
+        run: npm run build
+        env:
+          CONTEXT: production
+      - name: Verify production robots tags match baseline
+        run: |
+          python3 - <<'PY'
+          import json
+          from html.parser import HTMLParser
+          from pathlib import Path
+          class Robots(HTMLParser):
+              def __init__(self):
+                  super().__init__(); self.values = []
+              def handle_starttag(self, tag, attrs):
+                  a = dict(attrs)
+                  if tag == 'meta' and a.get('name') == 'robots': self.values.append(a.get('content', ''))
+          paths = list(Path('out').rglob('*.html'))
+          assert paths, 'no generated HTML'
+          result = {}
+          for path in paths:
+              parser = Robots(); parser.feed(path.read_text())
+              result[str(path)] = parser.values
+          baseline = json.loads(Path('/tmp/production-robots.json').read_text())
+          assert result == baseline, f'Production robots tags differ: {[(p, baseline.get(p), result.get(p)) for p in sorted(baseline.keys() | result.keys()) if baseline.get(p) != result.get(p)][:10]}'
+          print(f'Checked {len(paths)} production pages against baseline')
+          PY
